@@ -873,10 +873,21 @@ body(){const t=today(),wk=Date.now()-7*864e5;
  return`<div class="sect"><div class="panel" style="overflow-x:auto"><table class="gtable"><thead><tr><th>Gestor</th><th class="n">Abertas</th><th class="n">Vencidas</th><th class="n">Para hoje</th><th class="n">Concluídas 7 dias</th><th class="n">Projetos</th><th class="n">Demandas</th><th></th></tr></thead><tbody>
  ${rows.map(r=>`<tr><td><b>${esc(r.g.name)}</b>${myGestor===r.g.id?' <span class="chip ok">Você</span>':''}</td><td class="n">${r.open}</td><td class="n" style="color:${r.late?'var(--red)':'inherit'}">${r.late}</td><td class="n">${r.today}</td><td class="n">${r.week}</td><td class="n">${r.proj}</td><td class="n">${r.inbox}</td><td style="text-align:right">${r.g.none?'':`<button class="btn sm" data-act="ges-open" data-id="${r.g.id}">Abrir quadro</button>`}</td></tr>`).join('')}</tbody></table></div>
  ${pendingAccounts()}<div class="cardsgrid">${S.gestores.slice().sort((a,b)=>a.name.localeCompare(b.name)).map(g=>{const acc=profiles.filter(p=>p.gestor_id===g.id);return`<div class="item"><div class="spread"><h3>${esc(g.name)}</h3>${acc.length?`<span class="pill hit">Conta ligada</span>`:'<span class="pill off">Sem conta</span>'}</div>
-  ${acc.length?`<ul class="agl">${acc.map(p=>`<li>${ic('check')}<span>${esc(p.email||'')}${p.role==='admin'?' (administrador)':''}</span>${p.role!=='admin'?`<button class="btn sm ghost" data-act="acc-unlink" data-id="${p.user_id}">Desligar</button>`:''}</li>`).join('')}</ul>`:`<p>O gestor cria a conta no link do quadro e aparece aqui para você ligar ao nome dele.</p>`}
+  ${acc.length?`<ul class="agl">${acc.map(p=>`<li>${ic('check')}<span>${esc(p.email||'')}${p.role==='admin'?' (administrador)':''}</span>${p.role!=='admin'?`<button class="btn sm" data-act="acc-cred" data-id="${p.user_id}">Alterar e-mail e senha</button><button class="btn sm ghost" data-act="acc-unlink" data-id="${p.user_id}">Desligar</button>`:''}</li>`).join('')}</ul>`:`<p>O gestor cria a conta no link do quadro e aparece aqui para você ligar ao nome dele.</p>`}
   ${profiles.some(p=>!p.gestor_id&&p.role!=='admin')?`<label class="f">Ligar conta<select data-chg="acc-link" data-id="${g.id}"><option value="">Escolha um e-mail…</option>${profiles.filter(p=>!p.gestor_id&&p.role!=='admin').map(p=>`<option value="${p.user_id}">${esc(p.email||'')}</option>`).join('')}</select></label>`:''}
   <div class="itemfoot"><button class="btn sm pri" data-act="ges-open" data-id="${g.id}">Abrir quadro</button><button class="btn sm w" data-act="edit-ges" data-id="${g.id}">Renomear</button><button class="btn sm danger w" data-act="arm" data-do="del-ges" data-id="${g.id}">Excluir</button></div></div>`}).join('')}</div></div>`}};
 function pendingAccounts(){const p=profiles.filter(x=>!x.gestor_id&&x.role!=='admin');if(!p.length)return'';return`<div class="panel" style="border-color:var(--amber)"><div class="eyebrow" style="color:var(--amber)">Aguardando liberação</div><h2>${p.length} conta${p.length>1?'s':''} sem gestor</h2><p class="muted small" style="margin:4px 0 0">${p.map(x=>esc(x.email||'')).join(', ')}. Ligue cada conta ao gestor certo no cartão abaixo para liberar o quadro dela.</p></div>`}
+function credModal(uid_){const p=profiles.find(x=>x.user_id===uid_);if(!p)return;const g=gesName(p.gestor_id);
+ openModal({title:'Alterar acesso'+(g?' de '+esc(g):''),sub:'Mude o e-mail de login, a senha ou os dois. A pessoa passa a entrar com os dados novos na próxima vez.',
+  body:()=>`<label class="f">E-mail de login<input type="email" id="c-email" value="${esc(p.email||'')}" autocomplete="off" autofocus></label>
+   <label class="f">Nova senha<input type="text" id="c-pass" autocomplete="off" placeholder="Deixe em branco para manter a senha atual"><span class="hint">Pelo menos 6 caracteres. Passe a senha nova para o gestor.</span></label>`,
+  saveLabel:'Salvar acesso',async save(){const email=val('c-email').toLowerCase(),pass=document.getElementById('c-pass').value;
+   if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){toast('Informe um e-mail válido.');return false}
+   if(pass&&pass.length<6){toast('A senha precisa ter pelo menos 6 caracteres.');return false}
+   if(email===(p.email||'').toLowerCase()&&!pass){toast('Nada foi alterado.');return false}
+   const{error}=await sb.rpc('admin_set_credentials',{target:uid_,new_email:email===(p.email||'').toLowerCase()?null:email,new_password:pass||null});
+   if(error){toast(/em uso/.test(error.message||'')?'Este e-mail já é usado por outra conta.':/administrador/.test(error.message||'')?'Só o administrador pode alterar contas.':'Não foi possível alterar: '+(error.message||''));return false}
+   toast('Acesso atualizado'+(pass?'. Passe a senha nova para o gestor.':''));loadProfiles()}})}
 async function loadProfiles(){if(!isAdmin)return;const{data}=await sb.from('profiles').select('user_id,email,role,gestor_id').order('created_at');profiles=data||[];schedule()}
 
 // ---------- ENTRADA (demandas) ----------
@@ -907,6 +918,7 @@ const ACT={
  'new-ges':()=>nameModal('Novo gestor','Nome do gestor','',n=>{put('gestores',{id:uid(),name:n,userId:null,createdAt:Date.now()});toast('Gestor cadastrado')}),
  'edit-ges':el=>{const g=byId('gestores',el.dataset.id);nameModal('Renomear gestor','Nome do gestor',g.name,n=>patch('gestores',g.id,{name:n}))},
  'ges-open':el=>{setG(el.dataset.id);go('kanban')},
+ 'acc-cred':el=>credModal(el.dataset.id),
  'acc-unlink':async el=>{const{error}=await sb.from('profiles').update({gestor_id:null}).eq('user_id',el.dataset.id);if(error)toast('Não foi possível desligar a conta.');else{toast('Conta desligada');loadProfiles()}},
  'in-add':()=>inAdd(false),'in-add-ai':el=>inAdd(true,el),
  'in-ai':el=>inboxToTask(el.dataset.id,true,el),'in-manual':el=>inboxToTask(el.dataset.id,false),

@@ -99,3 +99,26 @@ insert into public.items(col, id, data) values
  ('gestores','g-alberlan','{"name":"Alberlan","createdAt":1761344520008}'),
  ('gestores','g-adryan','{"name":"Adryan","createdAt":1761344520009}')
 on conflict (col, id) do nothing;
+
+-- administrador altera e-mail e senha de login de um gestor
+create or replace function public.admin_set_credentials(target uuid, new_email text default null, new_password text default null)
+returns void language plpgsql security definer set search_path = public, auth, extensions as $$
+declare e text := lower(trim(coalesce(new_email, '')));
+begin
+  if not public.is_admin() then raise exception 'Apenas o administrador pode alterar contas'; end if;
+  if not exists (select 1 from auth.users where id = target) then raise exception 'Conta não encontrada'; end if;
+  if e <> '' then
+    if e !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then raise exception 'E-mail inválido'; end if;
+    if exists (select 1 from auth.users where lower(email) = e and id <> target) then raise exception 'Este e-mail já está em uso'; end if;
+    update auth.users set email = e, email_confirmed_at = coalesce(email_confirmed_at, now()), updated_at = now() where id = target;
+    update auth.identities set identity_data = identity_data || jsonb_build_object('email', e), updated_at = now()
+      where user_id = target and provider = 'email';
+    update public.profiles set email = e where user_id = target;
+  end if;
+  if coalesce(new_password, '') <> '' then
+    if length(new_password) < 6 then raise exception 'A senha precisa ter pelo menos 6 caracteres'; end if;
+    update auth.users set encrypted_password = extensions.crypt(new_password, extensions.gen_salt('bf')), updated_at = now() where id = target;
+  end if;
+end $$;
+revoke all on function public.admin_set_credentials(uuid, text, text) from public, anon;
+grant execute on function public.admin_set_credentials(uuid, text, text) to authenticated;
